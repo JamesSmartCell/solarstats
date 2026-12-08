@@ -69,6 +69,8 @@ import {
   countDevices,
   setDeviceAlert,
   getActiveAlerts,
+  getMeta,
+  setMeta,
   getVapidKeys,
   setVapidKeys,
   savePushSubscription,
@@ -107,6 +109,7 @@ import {
   receiveZbgwDiag,
 } from "./zbgw_diag.js";
 import { listHaFields, setFieldBinding } from "./ha_fields.js";
+import { createCameraStore, registerCameraRoutes } from "./camera.js";
 import {
   CODE_ALPHABET,
   checkSiteName,
@@ -1461,6 +1464,20 @@ app.post("/api/ingest/:slug/profile", authorizeSiteIngest, (req, res) => {
 });
 
 app.post("/api/ingest/:slug", authorizeSiteIngest, handleIngest);
+
+// Camera snapshots: Home Assistant pushes a still with the site's ingest secret;
+// browsers read it only through an approved session. Admin-only unless
+// CAMERA_VIEWERS=site (then anyone who may open the site can see it).
+registerCameraRoutes(app, {
+  store: createCameraStore(),
+  authorizeSiteIngest,
+  requireApproved,
+  requireSite,
+  mayViewCamera: (req) =>
+    process.env.CAMERA_VIEWERS === "site" || isSiteAdmin(req.site, req.user.email),
+  isEnabled: (site) => getMeta(site.db, "camera_enabled") === "1",
+  markEnabled: (site) => setMeta(site.db, "camera_enabled", "1"),
+});
 
 app.get("/api/agent/commands", authorizeIngest, (req, res) => {
   res.json({
