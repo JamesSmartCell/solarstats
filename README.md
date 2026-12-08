@@ -18,6 +18,10 @@ PowMr inverter ──RS232/TTL──► ESP32 (ESPHome) ──Wi‑Fi──► H
 | [`solarstats/`](solarstats/) | Ingest + SQLite history + live dashboard |
 | [`zigbee-gateway/`](zigbee-gateway/) | ESP32-C6 Zigbee coordinator → MQTT → Home Assistant |
 
+### Camera snapshot (Home Solar integration)
+
+Open **Settings → Devices & services → Home Solar → Configure** and pick a **Camera** (any `camera.*` entity, e.g. the Aqara camera). Home Assistant then uploads its latest image to `POST /api/ingest/<slug>/camera` with the same secret as the snapshots, and the dashboard shows it in a **Camera** panel. Clear the field to stop. Only a still is sent: about every 60 s when nobody has the dashboard open and every 5 s while someone does (the server sets this). Frames are resized to at most 1280 px wide by the camera integration, and the server keeps only the newest one in memory. Details and server settings: [`solarstats/README.md`](solarstats/README.md#camera-snapshot). Tests: `python -m pytest tests/homesolar` (needs `aiohttp` and `pytest`).
+
 Register decoding is based on [leodesigner/powmr_comm](https://github.com/leodesigner/powmr_comm).
 
 ---

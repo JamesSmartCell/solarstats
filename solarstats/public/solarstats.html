@@ -135,6 +135,17 @@
         <div class="tiles" id="customTiles" hidden></div>
       </section>
 
+      <section class="camera" id="cameraSection" aria-label="Camera" hidden>
+        <article class="panel camera-panel">
+          <h2>Camera</h2>
+          <p class="hint" id="cameraHint">Waiting for a snapshot…</p>
+          <div class="camera-frame">
+            <img id="cameraImg" alt="Latest camera snapshot" hidden />
+            <p class="camera-empty" id="cameraEmpty">No camera image yet. Home Assistant sends one shortly after the camera is set up.</p>
+          </div>
+        </article>
+      </section>
+
       <section class="charts">
         <article class="panel energy-panel" id="piePanel">
           <h2>Daily kWh</h2>

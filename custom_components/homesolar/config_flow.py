@@ -12,7 +12,7 @@ from homeassistant import config_entries
 from homeassistant.helpers import selector
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from .const import BOARD_DOMAINS, CODE_ALPHABET, DEFAULT_BASE_URL, DOMAIN
+from .const import BOARD_DOMAINS, CODE_ALPHABET, CONF_CAMERA_ENTITY, DEFAULT_BASE_URL, DOMAIN
 from .snapshot import entity_choices
 
 PAIR_TIMEOUT_SECONDS = 10 * 60
@@ -285,7 +285,11 @@ class HomeSolarOptionsFlow(config_entries.OptionsFlow):
                         "slug": updated.get("slug") or entry.data.get("slug"),
                     },
                 )
-                return self.async_create_entry(title="", data={"entities": selected})
+                camera = str(user_input.get(CONF_CAMERA_ENTITY) or "").strip()
+                return self.async_create_entry(
+                    title="",
+                    data={"entities": selected, CONF_CAMERA_ENTITY: camera or None},
+                )
         checklist, selected = entity_checklist(self.hass, current)
         return self.async_show_form(
             step_id="init",
@@ -294,6 +298,10 @@ class HomeSolarOptionsFlow(config_entries.OptionsFlow):
                     vol.Required("name", default=entry.data.get("name") or entry.title): str,
                     vol.Required("email", default=entry.data.get("email") or ""): str,
                     vol.Required("entities", default=selected): checklist,
+                    vol.Optional(
+                        CONF_CAMERA_ENTITY,
+                        description={"suggested_value": entry.options.get(CONF_CAMERA_ENTITY)},
+                    ): selector.EntitySelector(selector.EntitySelectorConfig(domain="camera")),
                 }
             ),
             errors=errors,

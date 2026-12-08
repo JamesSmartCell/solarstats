@@ -142,6 +142,8 @@ Pi `.env`: `SITE_INGEST_URL=http://127.0.0.1:8787/api/ingest` (through the tunne
 - `GET /api/admin/zbgw` — gateway list + events (**admin**)
 - `POST /api/admin/zbgw/:deviceId/restart` — queue remote restart (**admin**)
 - `GET /api/admin/fw` / `PUT /api/admin/fw/zigbee-gateway` — OTA image metadata / upload (**admin**)
+- `POST /api/ingest/:slug/camera` — latest camera still from Home Assistant (`Bearer` site secret; body is the JPEG/PNG/WebP bytes, max 3 MB)
+- `GET /api/camera/meta`, `GET /api/camera?site=<slug>` — frame metadata / the image (**approved session, site admin**)
 - `GET /api/health` — public liveness
 - `GET /login`, `/auth/microsoft`, `/auth/callback`, `POST /logout`
 - Passkey + `/admin` routes as above
@@ -161,6 +163,31 @@ Admin → **HA inverter fields** lists bindings, age, and candidates. Pick a can
 ## Zigbee gateway diagnostics
 
 Opted-in ESP32-C6 gateways POST to `https://homesolar.percolate.one/api/diag/zbgw` (header `X-ZBGW-Diag`). Failures are stored immediately; a clean unit sends **Device working correctly** about once an hour. Polls every two minutes only refresh last-seen and pick up a remote **Restart**. Admin → **Zigbee gateways** shows the list and accepts a `zigbee-gateway.bin` upload, served at `https://homesolar.percolate.one/fw/zigbee-gateway.bin`. Nothing in the payload is a Wi-Fi or MQTT password — the device id is the STA MAC.
+
+## Camera snapshot
+
+A Home Assistant camera can show on the dashboard as a still image that refreshes every few seconds. It is not a video stream.
+
+```text
+HA camera entity ──(Home Solar integration, async_get_image)──► POST /api/ingest/<slug>/camera
+                                                                  │ latest frame, in memory only
+browser ◄── GET /api/camera (approved session + site check) ◄─────┘
+```
+
+- **Direction.** Home Assistant pushes, the same way it already pushes snapshots, with the same per-site Bearer secret. The server never needs to reach HA, and no HA token is stored here.
+- **Auth.** The image is only served to a signed-in, approved account that may open the site. By default that means the **site admin**. Set `CAMERA_VIEWERS=site` to let everyone who can open the site see it. A site with an empty ingest secret refuses camera frames.
+- **Storage.** Only the newest frame per site is kept, in memory. Nothing is written to disk and a restart clears it until the next push.
+- **Bandwidth.** The server tells HA how long to wait after each frame: every `CAMERA_ACTIVE_SECONDS` (default 5) while a dashboard has polled in the last 45 s, otherwise every `CAMERA_IDLE_SECONDS` (default 60). Nobody watching means roughly one small image a minute.
+- **Dashboard.** The Camera panel appears once the site has received a frame. It shows when the snapshot arrived, greys out if it is older than three idle intervals, and shows a placeholder when there is no frame.
+
+| Variable | Default | Notes |
+|----------|---------|--------|
+| `CAMERA_VIEWERS` | _(admin only)_ | `site` lets any viewer of the site see the camera |
+| `CAMERA_ACTIVE_SECONDS` | `5` | Push interval hint while someone is watching |
+| `CAMERA_IDLE_SECONDS` | `60` | Push interval hint while nobody is watching |
+| `CAMERA_MAX_BYTES` | `3145728` | Largest accepted frame |
+
+Set up the HA side in [`../custom_components/homesolar`](../custom_components/homesolar) (Configure → **Camera**).
 
 ## Energy
 

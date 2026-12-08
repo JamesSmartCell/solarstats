@@ -1,11 +1,12 @@
 {
   "domain": "homesolar",
   "name": "Home Solar",
+  "after_dependencies": ["camera"],
   "codeowners": [],
   "config_flow": true,
   "documentation": "https://homesolar.percolate.one/help",
   "integration_type": "hub",
   "iot_class": "cloud_push",
   "requirements": [],
-  "version": "0.4.6"
+  "version": "0.4.7"
 }

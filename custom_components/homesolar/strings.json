@@ -48,11 +48,15 @@
     "step": {
       "init": {
         "title": "Home Solar",
-        "description": "The name is the dashboard address. The admin email is the Home Solar login that can edit that dashboard. Tick each switch, light, and sensor to send.",
+        "description": "The name is the dashboard address. The admin email is the Home Solar login that can edit that dashboard. Tick each switch, light, and sensor to send. Pick a camera to show its latest image on the dashboard.",
         "data": {
           "name": "Name",
           "email": "Admin email",
-          "entities": "Export"
+          "entities": "Export",
+          "camera_entity": "Camera"
+        },
+        "data_description": {
+          "camera_entity": "Optional. Send a snapshot from this camera to the dashboard. Leave empty to turn it off."
         }
       }
     },

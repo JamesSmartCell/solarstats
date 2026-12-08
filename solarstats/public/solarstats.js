@@ -1464,6 +1464,91 @@ registerServiceWorker().then(registration => {
   }
 });
 
+// ---- Camera snapshot -------------------------------------------------------
+// The server keeps only the newest frame. We poll a small JSON endpoint (which
+// also tells Home Assistant to push faster while we are watching) and reload the
+// <img> only when the frame has changed.
+const camera = {
+  section: document.getElementById("cameraSection"),
+  img: document.getElementById("cameraImg"),
+  empty: document.getElementById("cameraEmpty"),
+  hint: document.getElementById("cameraHint"),
+  frameBox: document.querySelector(".camera-frame"),
+  lastStamp: null,
+  disabled: false,
+  timer: null,
+};
+
+function cameraAgeText(sec) {
+  if (sec < 5) return "just now";
+  if (sec < 90) return `${sec}s ago`;
+  if (sec < 5400) return `${Math.round(sec / 60)} min ago`;
+  return `${Math.round(sec / 3600)} h ago`;
+}
+
+function paintCamera(meta) {
+  if (!camera.section) return;
+  if (!meta.enabled) {
+    camera.section.hidden = true;
+    return;
+  }
+  camera.section.hidden = false;
+  if (!meta.available) {
+    camera.img.hidden = true;
+    camera.empty.hidden = false;
+    camera.hint.textContent = "Waiting for a snapshot…";
+    camera.frameBox.classList.remove("stale");
+    return;
+  }
+  const stale = meta.ageSec > meta.staleAfterSec;
+  camera.frameBox.classList.toggle("stale", stale);
+  const at = new Date(meta.receivedAt).toLocaleTimeString();
+  camera.hint.textContent = stale
+    ? `Last snapshot ${at} (${cameraAgeText(meta.ageSec)}) — camera or Home Assistant may be offline`
+    : `Snapshot ${at} · ${cameraAgeText(meta.ageSec)}`;
+  if (meta.receivedAt !== camera.lastStamp) {
+    camera.lastStamp = meta.receivedAt;
+    camera.img.src = withSite(`/api/camera?v=${encodeURIComponent(meta.receivedAt)}`);
+  }
+}
+
+async function pollCamera() {
+  if (camera.disabled || document.hidden) return;
+  try {
+    const res = await fetch(withSite("/api/camera/meta"), {
+      credentials: "same-origin",
+      cache: "no-store",
+    });
+    if (res.status === 403 || res.status === 404) {
+      // Not allowed to see the camera on this site: hide it and stop asking.
+      camera.disabled = true;
+      camera.section.hidden = true;
+      return;
+    }
+    if (!res.ok) return;
+    paintCamera(await res.json());
+  } catch {
+    // transient network error: keep the last frame and try again
+  }
+}
+
+if (camera.section) {
+  camera.img.addEventListener("load", () => {
+    camera.img.hidden = false;
+    camera.empty.hidden = true;
+  });
+  camera.img.addEventListener("error", () => {
+    camera.img.hidden = true;
+    camera.empty.hidden = false;
+    camera.lastStamp = null;
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) pollCamera();
+  });
+  pollCamera();
+  camera.timer = setInterval(pollCamera, 5000);
+}
+
 applyTheme(themeName());
 paintTiles();
 paintPie();

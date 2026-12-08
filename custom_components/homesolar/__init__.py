@@ -14,6 +14,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.loader import async_get_integration
 
+from .camera import CameraPusher
 from .const import CLICKABLE_DOMAINS, DEFAULT_BASE_URL, DOMAIN, POLL_INTERVAL_SECONDS
 from .snapshot import build_snapshot, export_entity_ids
 
@@ -61,8 +62,10 @@ class HomeSolarRuntime:
         self.hass = hass
         self.entry = entry
         self._unsub = None
+        self._camera = CameraPusher(hass, entry)
 
     async def async_start(self) -> None:
+        self._camera.async_start()
         self._unsub = async_track_time_interval(
             self.hass,
             self._async_tick,
@@ -71,6 +74,7 @@ class HomeSolarRuntime:
         await self._async_tick(None)
 
     def async_stop(self) -> None:
+        self._camera.async_stop()
         if self._unsub:
             self._unsub()
             self._unsub = None
