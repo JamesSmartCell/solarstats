@@ -401,6 +401,30 @@ export function createBaseSepoliaChain({ rpcUrl, nftAddress, rpId }) {
  * @param opts.chain createBaseSepoliaChain(...) (or a stub in tests)
  * @param opts.fetchImpl fetch (stub in tests)
  */
+/**
+ * Run device calls one at a time per door.
+ *
+ * SmartLayerProxy's TCP bridge has one slot per device: TCPClient.sendMessage
+ * silently drops a request while an earlier one is still waiting, and
+ * ASyncTCPService.getResponse then returns whatever reply the device sends
+ * next. So an open sent while a getChallenge is in flight never reaches the
+ * door, and the proxy answers it (HTTP 201) with the getChallenge reply — the
+ * door's current challenge. Never overlap our own calls to the same door.
+ */
+export function createDeviceQueue() {
+  const tails = new Map();
+  return function withDevice(device, fn) {
+    const key = String(device).toLowerCase();
+    const run = (tails.get(key) || Promise.resolve()).then(fn);
+    const tail = run.catch(() => {});
+    tails.set(key, tail);
+    tail.then(() => {
+      if (tails.get(key) === tail) tails.delete(key);
+    });
+    return run;
+  };
+}
+
 export function registerGarageRoutes(app, opts) {
   const { store, requireApproved, requireSite, requireSiteAdmin, config, chain } = opts;
   const fetchImpl = opts.fetchImpl || fetch;
@@ -411,6 +435,13 @@ export function registerGarageRoutes(app, opts) {
   const rpId = () => deriveGarageRpId(origin(), config.rpIdOverride);
   const lastOpen = new Map();
   const OPEN_GAP_MS = opts.openGapMs ?? 3000;
+  const BUSY_RETRY_MS = opts.busyRetryMs ?? 400;
+  const ATTEMPT_TTL_MS = 2 * 60 * 1000;
+  const withDevice = createDeviceQueue();
+  /** In-flight getChallenge per door, shared by every tab polling it. */
+  const challengeReads = new Map();
+  /** `${userId}:${challenge}` -> promise of the open result (retries reuse it). */
+  const attempts = new Map();
 
   function mayUse(req, settings) {
     return settings.users === "site" || isSiteAdmin(req);
@@ -432,7 +463,7 @@ export function registerGarageRoutes(app, opts) {
     return { status: res.status, ok: res.ok, text };
   }
 
-  async function readChallenge(device) {
+  async function readChallengeNow(device) {
     const url = `${config.apiBase}/${device}/getChallenge`;
     let last;
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -447,6 +478,16 @@ export function registerGarageRoutes(app, opts) {
       await new Promise((r) => setTimeout(r, 250));
     }
     throw last;
+  }
+
+  function readChallenge(device) {
+    const key = String(device).toLowerCase();
+    let p = challengeReads.get(key);
+    if (!p) {
+      p = withDevice(device, () => readChallengeNow(device)).finally(() => challengeReads.delete(key));
+      challengeReads.set(key, p);
+    }
+    return p;
   }
 
   async function ensureSmartAccount(wallet) {
@@ -666,12 +707,84 @@ export function registerGarageRoutes(app, opts) {
 
   // --- open the door ---
 
+  /** Send the proof to the door; returns the JSON body for the browser. */
+  async function sendOpen({ req, wallet, challenge, url }) {
+    const started = Date.now();
+    const device = req.garage.deviceAddress;
+    return withDevice(device, async () => {
+      let r;
+      for (let attempt = 1; ; attempt++) {
+        try {
+          r = await deviceText(url, 45_000);
+        } catch (err) {
+          console.warn(`[garage] open by ${req.user.email}: no reply from the proxy (${err?.name || "error"}: ${err?.message || err})`);
+          return {
+            ok: false,
+            result: "",
+            httpStatus: 0,
+            elapsedMs: Date.now() - started,
+            message: "No reply from the door (it may be offline). Try again in a moment.",
+          };
+        }
+        console.log(
+          `[garage] open by ${req.user.email} key ${wallet.keyAddress} -> HTTP ${r.status} "${r.text.slice(0, 40)}" in ${Date.now() - started} ms` +
+            (attempt > 1 ? ` (attempt ${attempt})` : ""),
+        );
+        // The reply is the challenge we signed: the proxy dropped our request
+        // (another call to this door was in flight) and handed us that call's
+        // getChallenge reply. The door never saw the proof and its challenge is
+        // unchanged, so the same proof is still good: send it once more.
+        if (r.ok && r.text === challenge && attempt < 2) {
+          await new Promise((done) => setTimeout(done, BUSY_RETRY_MS));
+          continue;
+        }
+        break;
+      }
+      const result = r.text.toLowerCase();
+      const ok = r.ok && result === "pass";
+      const busy = r.ok && isGarageChallenge(r.text);
+      return {
+        ok,
+        result: busy ? "busy" : r.text.slice(0, 200),
+        httpStatus: r.status,
+        elapsedMs: Date.now() - started,
+        ...(busy ? { challenge: r.text, webauthnChallenge: webauthnChallengeFor(r.text) } : {}),
+        message: ok
+          ? "The door accepted your key and is opening. It closes again after about 20 seconds."
+          : result === "fail"
+            ? "The door refused this key. It needs a Garage Door NFT (or to be on the door's admin list)."
+            : busy
+              ? r.text === challenge
+                ? "The door was busy answering another request and didn't get your key. Nothing was opened — press Open again."
+                : "The door's challenge changed before your key reached it. Nothing was opened — press Open again."
+              : r.ok
+                ? `Unexpected reply from the door: ${r.text.slice(0, 80) || "(empty)"}`
+                : `SmartLayerProxy error ${r.status}${r.text ? `: ${r.text.slice(0, 80)}` : ""}`,
+      };
+    });
+  }
+
   app.post("/api/garage/open", ...guard, async (req, res) => {
+    const received = Date.now();
     const wallet = store.get(req.user.id);
     if (!wallet) return res.status(400).json({ error: "no_wallet" });
     const { challenge, response } = req.body || {};
     if (!isGarageChallenge(challenge)) return res.status(400).json({ error: "bad_challenge" });
     if (response?.id !== wallet.credentialId) return res.status(400).json({ error: "wrong_passkey" });
+    console.log(`[garage] open request by ${req.user.email} for ${challenge}`);
+    res.on("close", () => {
+      if (!res.writableFinished) {
+        console.warn(`[garage] open by ${req.user.email}: connection closed before the reply (after ${Date.now() - received} ms)`);
+      }
+    });
+    // A browser retry (after a 502 or a dropped connection) for the same
+    // signed challenge gets the first attempt's result, never a second send.
+    const attemptKey = `${req.user.id}:${challenge}`;
+    const earlier = attempts.get(attemptKey);
+    if (earlier) {
+      console.log(`[garage] open by ${req.user.email}: retry for ${challenge}, reusing the first attempt`);
+      return res.json({ ...(await earlier), repeated: true });
+    }
     const now = Date.now();
     if (now - (lastOpen.get(req.user.id) || 0) < OPEN_GAP_MS) {
       return res.status(429).json({ error: "too_fast" });
@@ -695,35 +808,22 @@ export function registerGarageRoutes(app, opts) {
     }
     lastOpen.set(req.user.id, now);
     const url = `${config.apiBase}/${req.garage.deviceAddress}/${GARAGE_OPEN_ENDPOINT}?${params}`;
-    const started = Date.now();
+    const attempt = sendOpen({ req, wallet, challenge, url });
+    attempts.set(attemptKey, attempt);
+    // Keep a finished attempt only if the door answered it (pass/fail): a
+    // "busy" or no-reply attempt never reached the door, so a fresh press
+    // with the same challenge must be sent again.
+    const forget = () => {
+      if (attempts.get(attemptKey) === attempt) attempts.delete(attemptKey);
+    };
+    attempt.then((r) => {
+      if (r.result === "busy" || !r.httpStatus || r.httpStatus >= 400) forget();
+    }, forget);
+    setTimeout(forget, ATTEMPT_TTL_MS).unref?.();
     try {
-      const r = await deviceText(url, 45_000);
-      const result = r.text.toLowerCase();
-      const ok = r.ok && result === "pass";
-      console.log(
-        `[garage] open by ${req.user.email} key ${wallet.keyAddress} -> HTTP ${r.status} "${r.text.slice(0, 40)}" in ${Date.now() - started} ms`,
-      );
-      return res.json({
-        ok,
-        result: r.text.slice(0, 200),
-        httpStatus: r.status,
-        elapsedMs: Date.now() - started,
-        message: ok
-          ? "The door accepted your key and is opening. It closes again after about 20 seconds."
-          : result === "fail"
-            ? "The door refused this key. It needs a Garage Door NFT (or to be on the door's admin list)."
-            : r.ok
-              ? `Unexpected reply from the door: ${r.text.slice(0, 80) || "(empty)"}`
-              : `SmartLayerProxy error ${r.status}${r.text ? `: ${r.text.slice(0, 80)}` : ""}`,
-      });
+      return res.json(await attempt);
     } catch (err) {
-      return res.json({
-        ok: false,
-        result: "",
-        httpStatus: 0,
-        elapsedMs: Date.now() - started,
-        message: "No reply from the door (it may be offline). Try again in a moment.",
-      });
+      return sendError(res, err, "open_failed");
     }
   });
 

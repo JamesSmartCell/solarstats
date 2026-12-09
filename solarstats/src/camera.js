@@ -144,7 +144,11 @@ export function registerCameraRoutes(app, opts) {
     return next();
   }
 
-  app.get("/api/camera/meta", requireApproved, requireSite, gate, (req, res) => {
+  // Meta is polled by every dashboard: answer "not for you" with a quiet 200
+  // instead of a 403 that shows up red in the browser console.
+  app.get("/api/camera/meta", requireApproved, requireSite, (req, res) => {
+    res.set("Cache-Control", "no-store");
+    if (!mayViewCamera(req)) return res.json({ enabled: false, allowed: false });
     const slug = req.site.slug;
     store.touchViewer(slug);
     res.set("Cache-Control", "no-store");

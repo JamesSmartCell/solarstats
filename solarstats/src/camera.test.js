@@ -131,8 +131,11 @@ test("non-permitted viewers get 403 even with a session", async () => {
     await push(app.base, JPEG);
     const res = await fetch(`${app.base}/api/camera`, { headers: { "x-test-user": "x@y.z" } });
     assert.equal(res.status, 403);
+    // meta stays quiet (200, hidden) so the dashboard poll doesn't log a 403
     const meta = await fetch(`${app.base}/api/camera/meta`, { headers: { "x-test-user": "x@y.z" } });
-    assert.equal(meta.status, 403);
+    assert.equal(meta.status, 200);
+    const body = await meta.json();
+    assert.deepEqual(body, { enabled: false, allowed: false });
   } finally {
     app.close();
   }
