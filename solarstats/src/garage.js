@@ -184,6 +184,26 @@ export function recoverPublicKeys(derBytes, digest) {
   return out;
 }
 
+/**
+ * Which of the door's recovery ids (0-3) turns this signature into `publicKey`.
+ * Sent as `recid` so the door recovers once and makes ONE NFT RPC instead of
+ * trying every candidate (each RPC costs the door 2.5-4.5 s). A wrong or
+ * missing hint is harmless: the door still derives the address itself.
+ */
+export function findRecoveryId(derBytes, digest, publicKeyHex) {
+  const want = String(publicKeyHex).toLowerCase().replace(/^0x/, "");
+  const sig = parseLowS(derBytes);
+  for (let bit = 0; bit < 4; bit++) {
+    try {
+      const raw = sig.addRecoveryBit(bit).recoverPublicKey(digest).toRawBytes(false);
+      if (toHex(raw) === want) return bit;
+    } catch {
+      // that recovery bit has no point
+    }
+  }
+  return null;
+}
+
 function fail(status, error) {
   return Object.assign(new Error(error), { status, code: error });
 }
@@ -230,6 +250,7 @@ export function checkAssertion(response, { expectedChallenge, origin, rpId, publ
     credentialId: response.id,
     der,
     digest,
+    recid: publicKey ? findRecoveryId(der, digest, publicKey) : null,
     deviceSig: derToDeviceSig(der),
     authDataHex: toHex(authData),
     clientDataJSON: Buffer.from(clientDataBytes).toString("utf8"),
@@ -258,16 +279,19 @@ export function rebuildDeviceDigest({ authData, cdPre, cdPost }, deviceChallenge
   return toHex(webauthnDigest(fromHex(authData), new Uint8Array(clientData)));
 }
 
-/** checkGarageSigP256 query params: sig, authData, cdPre, cdPost, hashType. */
+/** checkGarageSigP256 query params: sig, authData, cdPre, cdPost, hashType (+ recid hint). */
 export function deviceProofParams(signed, deviceChallenge) {
   const { cdPre, cdPost } = splitClientDataJSON(signed.clientDataJSON, webauthnChallengeFor(deviceChallenge));
-  return new URLSearchParams({
+  const params = new URLSearchParams({
     sig: signed.deviceSig,
     authData: signed.authDataHex,
     cdPre,
     cdPost,
     hashType: "webauthn",
   });
+  // Firmware 1.2.16+ recovers only this id; older firmware ignores the key.
+  if (Number.isInteger(signed.recid)) params.set("recid", String(signed.recid));
+  return params;
 }
 
 // ---- storage ------------------------------------------------------------------
