@@ -15,6 +15,7 @@ import {
   isGarageChallenge,
   keyAddressFromPublicKey,
   recoverPublicKeys,
+  rebuildDeviceDigest,
   registerGarageRoutes,
   webauthnChallengeFor,
   webauthnDigest,
@@ -268,7 +269,22 @@ test("POST /api/garage/open verifies the passkey then forwards the door reply", 
     const body = await res.json();
     assert.equal(body.ok, true);
     assert.match(body.message, /opening/i);
-    assert.ok(calls.some((u) => u.includes("checkGarageSigP256") && u.includes("hashType=webauthn")));
+    const openUrl = new URL(calls.find((u) => u.includes("/checkGarageSigP256")));
+    assert.deepEqual([...openUrl.searchParams.keys()], ["sig", "authData", "cdPre", "cdPost", "hashType"]);
+    assert.equal(openUrl.searchParams.get("hashType"), "webauthn");
+    assert.ok(!openUrl.searchParams.has("digest"));
+    assert.ok(!openUrl.href.includes(challenge));
+    assert.ok(!openUrl.href.includes(webauthnChallengeFor(challenge)));
+    // What the door rebuilds from its own challenge is what the passkey signed
+    const fromUrl = Object.fromEntries(openUrl.searchParams);
+    const signedDigest = Buffer.from(
+      webauthnDigest(
+        new Uint8Array(Buffer.from(response.response.authenticatorData, "base64url")),
+        new Uint8Array(Buffer.from(response.response.clientDataJSON, "base64url")),
+      ),
+    ).toString("hex");
+    assert.equal(rebuildDeviceDigest(fromUrl, challenge), signedDigest);
+    assert.notEqual(rebuildDeviceDigest(fromUrl, "Apples-1234abcd"), signedDigest);
   } finally {
     close();
   }
@@ -334,4 +350,12 @@ test("link an existing wallet passkey by recovering its key from two assertions"
   } finally {
     close();
   }
+});
+
+test("challenge encoding matches viem hashMessage and the firmware vector", async () => {
+  const { hashMessage: viemHash } = await import("viem");
+  const viemB64 = Buffer.from(viemHash("Oranges-7204ea0b").slice(2), "hex").toString("base64url");
+  assert.equal(webauthnChallengeFor("Oranges-7204ea0b"), viemB64);
+  // same value as NFT-Gated-ESP-Control test/webauthn_binding/vectors.h V_CH_B64
+  assert.equal(viemB64, "krU_xp4Df9DHOnWiedurOykNKygFkOOE0ulruQ7R45E");
 });

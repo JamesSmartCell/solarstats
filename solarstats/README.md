@@ -196,15 +196,16 @@ A port of SmartLayerWallet's garage page: a passkey account on Base Sepolia whos
 ```text
 browser ──GET /api/garage/challenge──► server ──GET {GARAGE_API_BASE}/{device}/getChallenge──► SmartLayerProxy ► door
 browser ──passkey signs hashMessage(challenge)──► POST /api/garage/open
-server: checks the assertion (stored key, challenge, origin, RP ID, UV) ──GET …/checkGarageSigP256?sig&digest&hashType=webauthn──► door
-door: recovers the P-256 key address, checks the Garage Door NFT (or its admin list), replies pass/fail
+server: checks the assertion (stored key, challenge, origin, RP ID, UV) ──GET …/checkGarageSigP256?sig&authData&cdPre&cdPost&hashType=webauthn──► door
+door (1.2.14+): rebuilds clientDataJSON with its OWN challenge, recomputes the digest, recovers the key address,
+                checks the Garage Door NFT (or its admin list), replies pass/fail
 ```
 
 - **Off by default.** Turn it on per site in `/admin` → **Garage door**. Site admins only unless "let everyone who can view this site use it" is ticked. The device address can be set there too (blank = `GARAGE_DEVICE_ADDRESS`, default the real door).
 - **Passkeys.** RP ID is `percolate.one` on any `*.percolate.one` host, the same as SmartLayerWallet, so the wallet's existing passkey can be used here ("Use my SmartLayerWallet passkey"). New passkeys get a random user handle so they never replace a wallet passkey. This is separate from the site login passkey (`RP_ID`).
 - **Addresses.** *Key address* = `keccak256(x‖y)[12:]` — what the door checks for the NFT. *Account* = the Coinbase Smart Wallet v1.1 address for the passkey, the same address SmartLayerWallet shows.
 - **Storage.** One passkey per login in the `garage_wallets` table (credential id + public key only; no secrets).
-- **Open.** Uses `checkGarageSigP256` (open, then auto-close after 20 s), like the wallet's Open button.
+- **Open.** Uses `checkGarageSigP256` (open, then auto-close after 20 s), like the wallet's Open button. The challenge and a digest are never sent; `cdPre`/`cdPost` are the clientDataJSON halves either side of the challenge value. Needs door firmware **1.2.14+** (older firmware replies `fail`).
 
 | Variable | Default | Notes |
 |----------|---------|--------|

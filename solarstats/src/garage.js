@@ -9,9 +9,12 @@
  *   signature and checks for the Garage Door NFT (or its admin list).
  * - Account = the Coinbase Smart Wallet (v1.1) address for that passkey, exactly
  *   as the wallet derives it (viem toCoinbaseSmartAccount).
- * - Opening: WebAuthn challenge = EIP-191 hashMessage(deviceChallenge); the door
- *   gets sig = r||s(low-s)||00 and digest = sha256(authData || sha256(clientDataJSON))
- *   with hashType=webauthn on checkGarageSigP256 (open, auto-close after 20 s).
+ * - Opening: WebAuthn challenge = base64url(EIP-191 hashMessage(deviceChallenge)).
+ *   The door (firmware 1.2.14+) gets sig = r||s(low-s)||00, authData (hex) and
+ *   clientDataJSON split around the challenge (cdPre/cdPost) with
+ *   hashType=webauthn on checkGarageSigP256 (open, auto-close after 20 s). It
+ *   inserts its own challenge and recomputes the digest — the challenge and a
+ *   digest are never sent, so a captured request can't be replayed.
  *
  * The browser signs; this server checks the assertion against the stored key
  * and that it signs the current device challenge, then forwards it to
@@ -228,8 +231,43 @@ export function checkAssertion(response, { expectedChallenge, origin, rpId, publ
     der,
     digest,
     deviceSig: derToDeviceSig(der),
-    digestHex: toHex(digest),
+    authDataHex: toHex(authData),
+    clientDataJSON: Buffer.from(clientDataBytes).toString("utf8"),
   };
+}
+
+const CHALLENGE_KEY = '"challenge":"';
+
+/**
+ * Split clientDataJSON around the challenge value (firmware 1.2.14+). The door
+ * inserts base64url(hashMessage(its own challenge)) between the halves and
+ * recomputes the digest; the challenge and a digest are never sent.
+ */
+export function splitClientDataJSON(clientDataJSON, expectedChallengeB64) {
+  const at = clientDataJSON.indexOf(CHALLENGE_KEY);
+  if (at < 0 || clientDataJSON.indexOf(CHALLENGE_KEY, at + 1) >= 0) throw fail(400, "bad_client_data");
+  const start = at + CHALLENGE_KEY.length;
+  const end = clientDataJSON.indexOf('"', start);
+  if (end < 0 || clientDataJSON.slice(start, end) !== expectedChallengeB64) throw fail(400, "challenge_mismatch");
+  return { cdPre: clientDataJSON.slice(0, start), cdPost: clientDataJSON.slice(end) };
+}
+
+/** Same reconstruction as the firmware (WebAuthnBinding.c); used by tests. */
+export function rebuildDeviceDigest({ authData, cdPre, cdPost }, deviceChallenge) {
+  const clientData = Buffer.from(cdPre + webauthnChallengeFor(deviceChallenge) + cdPost, "utf8");
+  return toHex(webauthnDigest(fromHex(authData), new Uint8Array(clientData)));
+}
+
+/** checkGarageSigP256 query params: sig, authData, cdPre, cdPost, hashType. */
+export function deviceProofParams(signed, deviceChallenge) {
+  const { cdPre, cdPost } = splitClientDataJSON(signed.clientDataJSON, webauthnChallengeFor(deviceChallenge));
+  return new URLSearchParams({
+    sig: signed.deviceSig,
+    authData: signed.authDataHex,
+    cdPre,
+    cdPost,
+    hashType: "webauthn",
+  });
 }
 
 // ---- storage ------------------------------------------------------------------
@@ -649,12 +687,13 @@ export function registerGarageRoutes(app, opts) {
     } catch (err) {
       return sendError(res, err, "bad_assertion");
     }
+    let params;
+    try {
+      params = deviceProofParams(signed, challenge);
+    } catch (err) {
+      return sendError(res, err, "bad_assertion");
+    }
     lastOpen.set(req.user.id, now);
-    const params = new URLSearchParams({
-      sig: signed.deviceSig,
-      digest: signed.digestHex,
-      hashType: "webauthn",
-    });
     const url = `${config.apiBase}/${req.garage.deviceAddress}/${GARAGE_OPEN_ENDPOINT}?${params}`;
     const started = Date.now();
     try {
