@@ -794,3 +794,174 @@ body.theme-expanse .push-button {
   background: var(--expanse-blue);
   border: 1px solid rgba(100, 149, 237, 0.4);
 }
+
+/* ---- Garage door wallet ---------------------------------------------------- */
+.garage[hidden],
+.garage [hidden],
+.garage-modal[hidden] {
+  display: none;
+}
+
+.garage {
+  margin: 1rem 0;
+}
+
+.garage-panel {
+  position: relative;
+  padding-bottom: 1rem;
+}
+
+.garage-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin: 0.6rem 0;
+}
+
+.garage-btn {
+  background: var(--accent);
+  color: #08110c;
+  border: none;
+  padding: 0.6rem 1.1rem;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.garage-btn.ghost {
+  background: transparent;
+  color: var(--text);
+  border: 1px solid var(--line);
+}
+
+.garage-note:empty {
+  display: none;
+}
+
+.garage-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  margin: 0.45rem 0;
+}
+
+.garage-label {
+  flex: 1 0 100%;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.garage-addr {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-family: var(--font-mono);
+  font-size: 0.85rem;
+}
+
+.garage-copy,
+.garage-link {
+  background: transparent;
+  color: var(--cyan);
+  border: 1px solid var(--line);
+  padding: 0.25rem 0.6rem;
+  font: inherit;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+.garage-link {
+  border: none;
+  color: var(--muted);
+  text-decoration: underline;
+  padding: 0;
+}
+
+.garage-access.bad {
+  color: var(--danger);
+}
+
+.garage-open {
+  display: block;
+  width: 100%;
+  margin-top: 0.9rem;
+  padding: 1rem;
+  background: var(--amber);
+  color: #1b1405;
+  border: none;
+  font: inherit;
+  font-size: 1.1rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.garage-open:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.garage-foot {
+  margin: 0.6rem 0 0;
+  text-align: right;
+}
+
+.garage-busy {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.7rem;
+  background: rgba(11, 15, 18, 0.82);
+  font-weight: 600;
+}
+
+.garage-spinner {
+  width: 1.6rem;
+  height: 1.6rem;
+  border: 3px solid var(--line);
+  border-top-color: var(--amber);
+  border-radius: 50%;
+  animation: garage-spin 0.9s linear infinite;
+}
+
+@keyframes garage-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.garage-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.6);
+  padding: 1rem;
+}
+
+.garage-modal-card {
+  max-width: 24rem;
+  width: 100%;
+  background: var(--bg1);
+  border: 1px solid var(--line);
+  border-top: 4px solid var(--muted);
+  padding: 1.1rem 1.2rem;
+  text-align: center;
+}
+
+.garage-modal.ok .garage-modal-card {
+  border-top-color: var(--accent);
+}
+
+.garage-modal.fail .garage-modal-card {
+  border-top-color: var(--danger);
+}
+
+body.theme-lcars .garage-open,
+body.theme-lcars .garage-btn {
+  border-radius: 15px;
+}

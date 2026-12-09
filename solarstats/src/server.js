@@ -111,6 +111,14 @@ import {
 import { listHaFields, setFieldBinding } from "./ha_fields.js";
 import { createCameraStore, registerCameraRoutes } from "./camera.js";
 import {
+  createBaseSepoliaChain,
+  createGarageWalletStore,
+  deriveGarageRpId,
+  garageConfigFromEnv,
+  garageSettingsFromMeta,
+  registerGarageRoutes,
+} from "./garage.js";
+import {
   CODE_ALPHABET,
   checkSiteName,
   claimPairing,
@@ -1478,6 +1486,29 @@ registerCameraRoutes(app, {
   isEnabled: (site) => getMeta(site.db, "camera_enabled") === "1",
   markEnabled: (site) => setMeta(site.db, "camera_enabled", "1"),
 });
+
+// Garage door wallet (port of SmartLayerWallet): passkey account on Base Sepolia
+// that signs the door's challenge. Off until a site admin enables it in /admin;
+// site admins only unless the admin allows everyone who can view the site.
+{
+  const garageConfig = garageConfigFromEnv();
+  const garageOrigin = () => webauthnConfig().origin;
+  registerGarageRoutes(app, {
+    store: createGarageWalletStore(db),
+    requireApproved,
+    requireSite,
+    requireSiteAdmin,
+    isSiteAdmin: (req) => isSiteAdmin(req.site, req.user.email),
+    ...garageSettingsFromMeta(getMeta, setMeta, garageConfig),
+    origin: garageOrigin,
+    config: garageConfig,
+    chain: createBaseSepoliaChain({
+      rpcUrl: garageConfig.rpcUrl,
+      nftAddress: garageConfig.nftAddress,
+      rpId: deriveGarageRpId(garageOrigin(), garageConfig.rpIdOverride),
+    }),
+  });
+}
 
 app.get("/api/agent/commands", authorizeIngest, (req, res) => {
   res.json({
