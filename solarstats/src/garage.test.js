@@ -270,7 +270,7 @@ test("POST /api/garage/open verifies the passkey then forwards the door reply", 
     assert.equal(body.ok, true);
     assert.match(body.message, /opening/i);
     const openUrl = new URL(calls.find((u) => u.includes("/checkGarageSigP256")));
-    assert.deepEqual([...openUrl.searchParams.keys()], ["sig", "authData", "cdPre", "cdPost", "hashType"]);
+    assert.deepEqual([...openUrl.searchParams.keys()], ["sig", "authData", "cdPre", "cdPost", "hashType", "recid"]);
     assert.equal(openUrl.searchParams.get("hashType"), "webauthn");
     assert.ok(!openUrl.searchParams.has("digest"));
     assert.ok(!openUrl.href.includes(challenge));
@@ -527,6 +527,45 @@ test("every open failure path answers JSON", async () => {
       res = await fetch(`${base}/api/garage/open`, { method: "POST", headers: hdr, body });
       assert.ok(res.status >= 400 && res.status < 500, `status ${res.status}`);
       assert.equal(typeof (await res.json()).error, "string");
+    }
+  } finally {
+    close();
+  }
+});
+
+test("open sends the recovery id of the stored key so the door makes one RPC", async () => {
+  let openUrl;
+  const { base, close, hdr, store } = await startApp({
+    fetchImpl: async (url) => {
+      if (String(url).includes("/checkGarageSigP256")) openUrl = new URL(String(url));
+      const text = String(url).includes("/getChallenge") ? "Oranges-7204ea0b" : "pass";
+      return { ok: true, status: 200, text: async () => text };
+    },
+  });
+  try {
+    // many signatures: the hint must always be the id that recovers OUR key
+    for (let i = 0; i < 12; i++) {
+      store.put({ userId: 1, credentialId: "cred-1", publicKey: PUB_HEX, keyAddress: KEY_ADDR, smartAccount: null, source: "created" });
+      const challenge = `Oranges-${(0x7204ea00 + i).toString(16)}`;
+      const response = makeAssertion({
+        challengeB64u: webauthnChallengeFor(challenge),
+        origin: "https://solarstats.percolate.one",
+        rpId: "percolate.one",
+        credentialId: "cred-1",
+      });
+      const res = await fetch(`${base}/api/garage/open`, { method: "POST", headers: hdr, body: JSON.stringify({ challenge, response }) });
+      assert.equal((await res.json()).ok, true);
+      const q = Object.fromEntries(openUrl.searchParams);
+      const recid = Number(q.recid);
+      assert.ok([0, 1, 2, 3].includes(recid), `recid ${q.recid}`);
+      // recompute what the door does: recover with that id, check it is this key
+      const sigBytes = Buffer.from(q.sig.slice(0, 128), "hex");
+      const digest = Buffer.from(rebuildDeviceDigest(q, challenge), "hex");
+      const sig = p256.Signature.fromCompact(sigBytes.toString("hex")).addRecoveryBit(recid);
+      const got = Buffer.from(sig.recoverPublicKey(digest).toRawBytes(false)).toString("hex");
+      assert.equal(`0x${got}`, PUB_HEX);
+      assert.equal(keyAddressFromPublicKey(`0x${got}`), KEY_ADDR);
+      await new Promise((r) => setTimeout(r, 1)); // openGapMs is 0 in tests
     }
   } finally {
     close();
