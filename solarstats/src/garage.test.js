@@ -1,0 +1,361 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import express from "express";
+import cookieSession from "cookie-session";
+import { p256 } from "@noble/curves/p256";
+import { sha256 } from "@noble/hashes/sha256";
+import { keccak_256 } from "@noble/hashes/sha3";
+import {
+  checkAssertion,
+  createMemoryGarageWalletStore,
+  derToDeviceSig,
+  garageConfigFromEnv,
+  garageSettingsFromMeta,
+  hashMessage,
+  isGarageChallenge,
+  keyAddressFromPublicKey,
+  recoverPublicKeys,
+  rebuildDeviceDigest,
+  registerGarageRoutes,
+  webauthnChallengeFor,
+  webauthnDigest,
+} from "./garage.js";
+
+const PRIV = p256.utils.randomPrivateKey();
+const PUB = p256.getPublicKey(PRIV, false); // uncompressed 0x04||x||y
+const PUB_HEX = `0x${Buffer.from(PUB).toString("hex")}`;
+const KEY_ADDR = keyAddressFromPublicKey(PUB_HEX);
+
+function b64u(bytes) {
+  return Buffer.from(bytes).toString("base64url");
+}
+
+function makeAssertion({ challengeB64u, origin, rpId, credentialId = "cred-1" }) {
+  const clientData = Buffer.from(
+    JSON.stringify({ type: "webauthn.get", challenge: challengeB64u, origin }),
+    "utf8",
+  );
+  const rpIdHash = sha256(Buffer.from(rpId, "utf8"));
+  const flags = 0x05; // UP + UV
+  const counter = Buffer.alloc(4);
+  const authData = Buffer.concat([Buffer.from(rpIdHash), Buffer.from([flags]), counter]);
+  const digest = webauthnDigest(new Uint8Array(authData), new Uint8Array(clientData));
+  const sig = p256.sign(digest, PRIV);
+  return {
+    id: credentialId,
+    response: {
+      clientDataJSON: b64u(clientData),
+      authenticatorData: b64u(authData),
+      signature: b64u(sig.toDERRawBytes()),
+    },
+  };
+}
+
+test("isGarageChallenge accepts Oranges-… and rejects firmware", () => {
+  assert.equal(isGarageChallenge("Oranges-7204ea0b"), true);
+  assert.equal(isGarageChallenge("1.2.12"), false);
+  assert.equal(isGarageChallenge(""), false);
+});
+
+test("keyAddressFromPublicKey matches keccak256(x||y)[12:]", () => {
+  const xy = PUB_HEX.slice(4);
+  const expected = `0x${Buffer.from(keccak_256(Buffer.from(xy, "hex")))
+    .toString("hex")
+    .slice(-40)}`;
+  assert.equal(KEY_ADDR, expected);
+});
+
+test("checkAssertion + derToDeviceSig round-trip", () => {
+  const challenge = "Apples-deadbeef";
+  const origin = "https://solarstats.percolate.one";
+  const rpId = "percolate.one";
+  const response = makeAssertion({
+    challengeB64u: webauthnChallengeFor(challenge),
+    origin,
+    rpId,
+  });
+  const signed = checkAssertion(response, {
+    expectedChallenge: webauthnChallengeFor(challenge),
+    origin,
+    rpId,
+    publicKey: PUB_HEX,
+  });
+  assert.equal(signed.deviceSig.length, 130);
+  assert.match(signed.deviceSig, /^[0-9a-f]{130}$/);
+  assert.equal(signed.deviceSig.slice(-2), "00");
+  const recovered = recoverPublicKeys(signed.der, signed.digest);
+  assert.ok(recovered.includes(PUB_HEX));
+});
+
+test("hashMessage matches EIP-191 length prefix", () => {
+  const msg = Buffer.from("hello", "utf8");
+  const prefix = Buffer.from(`\x19Ethereum Signed Message:\n${msg.length}`, "utf8");
+  assert.deepEqual(Buffer.from(hashMessage("hello")), Buffer.from(keccak_256(Buffer.concat([prefix, msg]))));
+});
+
+test("garageConfigFromEnv defaults and overrides", () => {
+  const d = garageConfigFromEnv({});
+  assert.equal(d.defaultDevice, "0xb1a6929c36c0ad999806a96dfe718777e650f395");
+  assert.equal(d.apiBase, "https://scriptproxy.percolate.one/api");
+  const o = garageConfigFromEnv({
+    GARAGE_DEVICE_ADDRESS: "0xE12BD4B71A1731FA95F38044F2289A09B164B8CF",
+    GARAGE_WALLET_API: "off",
+  });
+  assert.equal(o.defaultDevice, "0xE12BD4B71A1731FA95F38044F2289A09B164B8CF");
+  assert.equal(o.walletApi, "");
+});
+
+/** Mini app that mirrors the auth shape of server.js. */
+async function startApp({
+  enabled = true,
+  users = "admin",
+  device = "0xb1a6929c36c0ad999806a96dfe718777e650f395",
+  admin = true,
+  fetchImpl,
+  chain,
+} = {}) {
+  const site = { slug: "home", db: {}, secret: "s" };
+  const meta = new Map([
+    ["garage_enabled", enabled ? "1" : "0"],
+    ["garage_users", users],
+    ["garage_device", device],
+  ]);
+  const getMeta = (_db, k) => meta.get(k) ?? null;
+  const setMeta = (_db, k, v) => meta.set(k, String(v));
+  const config = garageConfigFromEnv({ GARAGE_WALLET_API: "off" });
+  const store = createMemoryGarageWalletStore();
+  const app = express();
+  app.use(
+    cookieSession({ name: "t", keys: ["test-secret-key-xx"], maxAge: 60_000 }),
+  );
+  app.use(express.json());
+  const requireApproved = (req, res, next) => {
+    const who = req.get("x-test-user");
+    if (!who) return res.status(401).json({ error: "unauthorized" });
+    req.user = { id: who === "admin@example.com" ? 1 : 2, email: who };
+    return next();
+  };
+  const requireSite = (req, _res, next) => {
+    req.site = site;
+    return next();
+  };
+  const requireSiteAdmin = (req, res, next) =>
+    requireApproved(req, res, () => {
+      if (req.user.email !== "admin@example.com") return res.status(403).json({ error: "admin_only" });
+      req.site = site;
+      return next();
+    });
+  registerGarageRoutes(app, {
+    store,
+    requireApproved,
+    requireSite,
+    requireSiteAdmin,
+    isSiteAdmin: () => admin,
+    ...garageSettingsFromMeta(getMeta, setMeta, config),
+    origin: () => "https://solarstats.percolate.one",
+    config: { ...config, rpIdOverride: "percolate.one" },
+    chain: chain || {
+      smartAccountAddress: async () => "0x1111111111111111111111111111111111111111",
+      nftBalance: async () => 1n,
+    },
+    fetchImpl:
+      fetchImpl ||
+      (async (url) => {
+        if (String(url).includes("/getChallenge")) {
+          return { ok: true, status: 200, text: async () => "Oranges-7204ea0b" };
+        }
+        if (String(url).includes("/checkGarageSigP256")) {
+          return { ok: true, status: 200, text: async () => "pass" };
+        }
+        return { ok: false, status: 404, text: async () => "missing" };
+      }),
+    openGapMs: 0,
+  });
+  const server = await new Promise((resolve) => {
+    const s = app.listen(0, "127.0.0.1", () => resolve(s));
+  });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  return {
+    base,
+    store,
+    meta,
+    close: () => server.close(),
+    hdr: { "x-test-user": "admin@example.com", "Content-Type": "application/json" },
+  };
+}
+
+test("GET /api/garage/challenge returns the device challenge", async () => {
+  const { base, close, hdr } = await startApp();
+  try {
+    const res = await fetch(`${base}/api/garage/challenge`, { headers: hdr });
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.challenge, "Oranges-7204ea0b");
+    assert.equal(body.webauthnChallenge, webauthnChallengeFor("Oranges-7204ea0b"));
+  } finally {
+    close();
+  }
+});
+
+test("garage panel is hidden when disabled", async () => {
+  const { base, close, hdr } = await startApp({ enabled: false });
+  try {
+    const res = await fetch(`${base}/api/garage`, { headers: hdr });
+    assert.equal(res.status, 404);
+  } finally {
+    close();
+  }
+});
+
+test("admin can toggle the panel and set the device", async () => {
+  const { base, close, hdr, meta } = await startApp({ enabled: false });
+  try {
+    let res = await fetch(`${base}/api/admin/garage`, {
+      method: "POST",
+      headers: hdr,
+      body: JSON.stringify({
+        enabled: true,
+        users: "site",
+        deviceAddress: "0xE12BD4B71A1731FA95F38044F2289A09B164B8CF",
+      }),
+    });
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.enabled, true);
+    assert.equal(body.users, "site");
+    assert.equal(body.deviceAddress, "0xE12BD4B71A1731FA95F38044F2289A09B164B8CF");
+    assert.equal(meta.get("garage_enabled"), "1");
+  } finally {
+    close();
+  }
+});
+
+test("POST /api/garage/open verifies the passkey then forwards the door reply", async () => {
+  const calls = [];
+  const { base, close, hdr, store } = await startApp({
+    fetchImpl: async (url) => {
+      calls.push(String(url));
+      if (String(url).includes("/getChallenge")) {
+        return { ok: true, status: 200, text: async () => "Oranges-7204ea0b" };
+      }
+      if (String(url).includes("/checkGarageSigP256")) {
+        return { ok: true, status: 200, text: async () => "pass" };
+      }
+      return { ok: false, status: 404, text: async () => "no" };
+    },
+  });
+  try {
+    store.put({
+      userId: 1,
+      credentialId: "cred-1",
+      publicKey: PUB_HEX,
+      keyAddress: KEY_ADDR,
+      smartAccount: null,
+      source: "created",
+    });
+    const challenge = "Oranges-7204ea0b";
+    const response = makeAssertion({
+      challengeB64u: webauthnChallengeFor(challenge),
+      origin: "https://solarstats.percolate.one",
+      rpId: "percolate.one",
+      credentialId: "cred-1",
+    });
+    const res = await fetch(`${base}/api/garage/open`, {
+      method: "POST",
+      headers: hdr,
+      body: JSON.stringify({ challenge, response }),
+    });
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.ok, true);
+    assert.match(body.message, /opening/i);
+    const openUrl = new URL(calls.find((u) => u.includes("/checkGarageSigP256")));
+    assert.deepEqual([...openUrl.searchParams.keys()], ["sig", "authData", "cdPre", "cdPost", "hashType"]);
+    assert.equal(openUrl.searchParams.get("hashType"), "webauthn");
+    assert.ok(!openUrl.searchParams.has("digest"));
+    assert.ok(!openUrl.href.includes(challenge));
+    assert.ok(!openUrl.href.includes(webauthnChallengeFor(challenge)));
+    // What the door rebuilds from its own challenge is what the passkey signed
+    const fromUrl = Object.fromEntries(openUrl.searchParams);
+    const signedDigest = Buffer.from(
+      webauthnDigest(
+        new Uint8Array(Buffer.from(response.response.authenticatorData, "base64url")),
+        new Uint8Array(Buffer.from(response.response.clientDataJSON, "base64url")),
+      ),
+    ).toString("hex");
+    assert.equal(rebuildDeviceDigest(fromUrl, challenge), signedDigest);
+    assert.notEqual(rebuildDeviceDigest(fromUrl, "Apples-1234abcd"), signedDigest);
+  } finally {
+    close();
+  }
+});
+
+test("open fails when the signature is for a different challenge", async () => {
+  const { base, close, hdr, store } = await startApp();
+  try {
+    store.put({
+      userId: 1,
+      credentialId: "cred-1",
+      publicKey: PUB_HEX,
+      keyAddress: KEY_ADDR,
+      smartAccount: null,
+      source: "created",
+    });
+    const response = makeAssertion({
+      challengeB64u: webauthnChallengeFor("Wrong-1"),
+      origin: "https://solarstats.percolate.one",
+      rpId: "percolate.one",
+      credentialId: "cred-1",
+    });
+    const res = await fetch(`${base}/api/garage/open`, {
+      method: "POST",
+      headers: hdr,
+      body: JSON.stringify({ challenge: "Oranges-7204ea0b", response }),
+    });
+    assert.equal(res.status, 400);
+    assert.equal((await res.json()).error, "challenge_mismatch");
+  } finally {
+    close();
+  }
+});
+
+test("link an existing wallet passkey by recovering its key from two assertions", async () => {
+  const { base, close, hdr, store } = await startApp();
+  try {
+    // cookie-session: carry the cookie between calls
+    let res = await fetch(`${base}/api/garage/wallet/link/options`, { method: "POST", headers: hdr });
+    const cookie = res.headers.getSetCookie().map((c) => c.split(";")[0]).join("; ");
+    const opts = await res.json();
+    assert.equal(opts.rpId, "percolate.one");
+    const origin = "https://solarstats.percolate.one";
+    const response = makeAssertion({ challengeB64u: opts.challenge, origin, rpId: "percolate.one", credentialId: "wallet-cred" });
+    res = await fetch(`${base}/api/garage/wallet/link/verify`, {
+      method: "POST",
+      headers: { ...hdr, cookie },
+      body: JSON.stringify({ response }),
+    });
+    let body = await res.json();
+    assert.equal(body.needSecond, true);
+    assert.equal(body.challenge, opts.challenge2);
+    const response2 = makeAssertion({ challengeB64u: body.challenge, origin, rpId: "percolate.one", credentialId: "wallet-cred" });
+    res = await fetch(`${base}/api/garage/wallet/link/verify`, {
+      method: "POST",
+      headers: { ...hdr, cookie },
+      body: JSON.stringify({ response, response2 }),
+    });
+    body = await res.json();
+    assert.equal(res.status, 200, JSON.stringify(body));
+    assert.equal(body.wallet.keyAddress, KEY_ADDR);
+    assert.equal(store.get(1).publicKey, PUB_HEX);
+  } finally {
+    close();
+  }
+});
+
+test("challenge encoding matches viem hashMessage and the firmware vector", async () => {
+  const { hashMessage: viemHash } = await import("viem");
+  const viemB64 = Buffer.from(viemHash("Oranges-7204ea0b").slice(2), "hex").toString("base64url");
+  assert.equal(webauthnChallengeFor("Oranges-7204ea0b"), viemB64);
+  // same value as NFT-Gated-ESP-Control test/webauthn_binding/vectors.h V_CH_B64
+  assert.equal(viemB64, "krU_xp4Df9DHOnWiedurOykNKygFkOOE0ulruQ7R45E");
+});

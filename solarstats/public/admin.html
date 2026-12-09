@@ -195,6 +195,31 @@
         </div>
       </section>
 
+      <section class="panel admin-panel" id="garageAdmin">
+        <h2>Garage door</h2>
+        <label class="toggle-row">
+          <input type="checkbox" id="garageEnabled" />
+          <span>Show the garage door panel and "Open Garage Door" button on the dashboard</span>
+        </label>
+        <label class="toggle-row">
+          <input type="checkbox" id="garageEveryone" />
+          <span>Let everyone who can view this site use it (otherwise site admins only)</span>
+        </label>
+        <p class="hint">
+          Door device address on SmartLayerProxy. Leave blank for the default
+          (<code id="garageDefaultDevice">—</code>).
+        </p>
+        <div class="toggle-row">
+          <input type="text" id="garageDevice" placeholder="0x…" spellcheck="false" autocomplete="off" size="44" />
+          <button type="button" id="garageDeviceSave">Save</button>
+        </div>
+        <p class="hint">
+          Passkeys use RP ID <code id="garageRpId">—</code>, the same as SmartLayerWallet. The door opens for a key
+          address that holds a Garage Door NFT or is on the door's admin list.
+        </p>
+        <p class="hint" id="garageSaved" hidden>Saved</p>
+      </section>
+
       <section class="panel admin-panel">
         <h2>Daily load pie</h2>
         <label class="toggle-row">
@@ -318,5 +343,6 @@
       </section>
     </div>
     <script type="module" src="/admin.js"></script>
+    <script type="module" src="/admin-garage.js"></script>
   </body>
 </html>

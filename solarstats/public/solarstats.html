@@ -201,6 +201,54 @@
         <div class="device-grid" id="deviceGrid"></div>
       </section>
 
+      <section class="garage" id="garageSection" aria-label="Garage door" hidden>
+        <article class="panel garage-panel">
+          <h2>Garage door</h2>
+          <div id="garageSetup" hidden>
+            <p class="hint">
+              Your garage key is a passkey account on Base Sepolia, the same kind SmartLayerWallet uses.
+            </p>
+            <div class="garage-actions">
+              <button type="button" class="garage-btn" id="garageCreateBtn">Create passkey account</button>
+              <button type="button" class="garage-btn ghost" id="garageLinkBtn">Use my SmartLayerWallet passkey</button>
+            </div>
+            <p class="hint garage-note" id="garageSetupNote"></p>
+          </div>
+          <div id="garageAccount" hidden>
+            <div class="garage-row">
+              <span class="garage-label">Account (Base Sepolia)</span>
+              <code class="garage-addr" id="garageSmartAddr">—</code>
+              <button type="button" class="garage-copy" data-garage-copy="garageSmartAddr">Copy</button>
+            </div>
+            <div class="garage-row">
+              <span class="garage-label">Key address (the door checks this)</span>
+              <code class="garage-addr" id="garageKeyAddr">—</code>
+              <button type="button" class="garage-copy" data-garage-copy="garageKeyAddr">Copy</button>
+            </div>
+            <p class="hint garage-access" id="garageAccess"></p>
+            <div class="garage-row">
+              <span class="garage-label">Door challenge</span>
+              <code class="garage-addr" id="garageChallenge">—</code>
+              <button type="button" class="garage-copy" id="garageRefreshBtn" title="Refresh">Refresh</button>
+            </div>
+            <button type="button" class="garage-open" id="garageOpenBtn" disabled>Open Garage Door</button>
+            <p class="garage-foot"><button type="button" class="garage-link" id="garageUnlinkBtn">Forget this passkey here</button></p>
+          </div>
+          <div class="garage-busy" id="garageBusy" hidden>
+            <span class="garage-spinner" aria-hidden="true"></span>
+            <span id="garageBusyText">Working…</span>
+          </div>
+        </article>
+      </section>
+
+      <div class="garage-modal" id="garageModal" role="dialog" aria-modal="true" aria-labelledby="garageModalTitle" hidden>
+        <div class="garage-modal-card">
+          <h3 id="garageModalTitle"></h3>
+          <p id="garageModalText"></p>
+          <button type="button" class="garage-btn" id="garageModalClose">OK</button>
+        </div>
+      </div>
+
       <p class="foot" id="footNote">Window: 24h · ingest interval 15s · smoothed series · trapezoid kWh</p>
 
       <div id="pushNotificationContainer" style="margin: 1rem 0 0.5rem; text-align: center;">
@@ -215,5 +263,6 @@
     </div>
 
     <script type="module" src="/solarstats.js"></script>
+    <script type="module" src="/garage-wallet.js"></script>
   </body>
 </html>
