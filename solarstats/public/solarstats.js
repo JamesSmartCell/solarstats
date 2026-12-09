@@ -1526,7 +1526,13 @@ async function pollCamera() {
       return;
     }
     if (!res.ok) return;
-    paintCamera(await res.json());
+    const meta = await res.json();
+    if (meta.allowed === false) {
+      camera.disabled = true;
+      camera.section.hidden = true;
+      return;
+    }
+    paintCamera(meta);
   } catch {
     // transient network error: keep the last frame and try again
   }

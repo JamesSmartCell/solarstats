@@ -39,6 +39,9 @@ const ui = {
   modalClose: $("garageModalClose"),
 };
 
+/** No JSON from our server: the request was lost on the way (Caddy 502/503/504 or network). */
+const GATEWAY_RETRY = new Set([0, 502, 503, 504]);
+
 const state = { info: null, challenge: null, webauthnChallenge: null, hasAccess: null, busy: false };
 
 async function api(path, { method = "GET", body } = {}) {
@@ -252,20 +255,45 @@ async function openDoor() {
       },
     });
     setBusy(true, "Sending to the garage door…");
-    const { res, data } = await api("/api/garage/open", {
-      method: "POST",
-      body: { challenge, response },
-    });
+    const send = () =>
+      api("/api/garage/open", { method: "POST", body: { challenge, response } }).catch(() => ({
+        res: { ok: false, status: 0 },
+        data: {},
+      }));
+    let { res, data } = await send();
+    if (GATEWAY_RETRY.has(res.status)) {
+      // Lost between Caddy and the server (e.g. HTTP 502). Safe to resend: the
+      // server returns the first attempt's result for the same challenge, and
+      // the door never accepts a challenge twice.
+      setBusy(true, "Retrying…");
+      await new Promise((r) => setTimeout(r, 800));
+      ({ res, data } = await send());
+    }
     if (res.ok && data.ok) {
       popup(true, "Garage door opening", data.message || "The door accepted your key.");
+    } else if (res.ok && data.result === "busy" && data.challenge) {
+      // The door never saw the proof; use the challenge the proxy just gave us.
+      state.challenge = data.challenge;
+      state.webauthnChallenge = data.webauthnChallenge;
+      paint();
+      popup(false, "Door was busy", data.message || "Press Open again.");
     } else {
-      popup(false, "Door did not open", data.message || data.error || `HTTP ${res.status}`);
+      popup(
+        false,
+        "Door did not open",
+        data.message ||
+          data.error ||
+          (GATEWAY_RETRY.has(res.status)
+            ? `The server didn't answer${res.status ? ` (HTTP ${res.status})` : ""}. Check the door, then press Open again.`
+            : `HTTP ${res.status}`),
+      );
     }
   } catch (err) {
     popup(false, "Door did not open", passkeyError(err));
   } finally {
     setBusy(false);
-    // The door makes a new challenge after every attempt.
+    // The door makes a new challenge after every real attempt; after "busy" the
+    // current one is already in state (and the server queue will wait).
     loadChallenge();
   }
 }

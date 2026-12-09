@@ -359,3 +359,176 @@ test("challenge encoding matches viem hashMessage and the firmware vector", asyn
   // same value as NFT-Gated-ESP-Control test/webauthn_binding/vectors.h V_CH_B64
   assert.equal(viemB64, "krU_xp4Df9DHOnWiedurOykNKygFkOOE0ulruQ7R45E");
 });
+
+// --- SmartLayerProxy single-slot race (open answered with the challenge) ---
+
+/**
+ * Fake SmartLayerProxy with the TCP bridge's real semantics
+ * (ASyncTCPService.getResponse + TCPClient.sendMessage):
+ * - each HTTP call clears the device's reply list, then "sends";
+ * - a send while another call is still waiting is silently dropped;
+ * - every caller returns the first reply the device sends after that.
+ * The device answers getChallenge after `challengeMs` and a P256 check after
+ * `checkMs`; it rotates its challenge after every check.
+ */
+function fakeSmartLayerProxy({ challengeMs = 200, checkMs = 300, verdict = "pass", startChallenge = "Oranges-7204ea0b" } = {}) {
+  const device = { challenge: startChallenge, seen: [] };
+  let waiting = false;
+  let replies = [];
+  let n = 0;
+  async function call(url) {
+    const method = new URL(url).pathname.split("/").pop();
+    replies = [];
+    if (!waiting) {
+      waiting = true;
+      device.seen.push(method);
+      setTimeout(
+        () => {
+          let reply;
+          if (method === "getChallenge") reply = device.challenge;
+          else {
+            reply = verdict;
+            device.challenge = `Apples-${(++n).toString(16).padStart(8, "0")}`;
+          }
+          waiting = false;
+          replies.push(reply);
+        },
+        method === "getChallenge" ? challengeMs : checkMs,
+      );
+    }
+    for (;;) {
+      await new Promise((r) => setTimeout(r, 10));
+      if (replies.length) {
+        const text = replies[0];
+        return { ok: true, status: 201, text: async () => text };
+      }
+    }
+  }
+  return { device, fetchImpl: call };
+}
+
+function openBody(challenge, credentialId = "cred-1") {
+  return JSON.stringify({
+    challenge,
+    response: makeAssertion({
+      challengeB64u: webauthnChallengeFor(challenge),
+      origin: "https://solarstats.percolate.one",
+      rpId: "percolate.one",
+      credentialId,
+    }),
+  });
+}
+
+function putWallet(store) {
+  store.put({ userId: 1, credentialId: "cred-1", publicKey: PUB_HEX, keyAddress: KEY_ADDR, smartAccount: null, source: "created" });
+}
+
+test("fake proxy reproduces the live bug: open during a getChallenge gets the challenge back", async () => {
+  // Same as COM18 on 9 Dec 2026: getChallenge, then checkGarageSigP256 300 ms
+  // later -> both got "Cryptokitty-7fde13b5" and the challenge did not change.
+  const proxy = fakeSmartLayerProxy();
+  const base = "https://scriptproxy.example/api/0xb1a6929c36c0ad999806a96dfe718777e650f395";
+  const ch = proxy.fetchImpl(`${base}/getChallenge`);
+  await new Promise((r) => setTimeout(r, 50));
+  const open = await (await proxy.fetchImpl(`${base}/checkGarageSigP256?sig=00`)).text();
+  assert.equal(await (await ch).text(), "Oranges-7204ea0b");
+  assert.equal(open, "Oranges-7204ea0b");
+  assert.deepEqual(proxy.device.seen, ["getChallenge"]); // the door never got the open
+});
+
+test("open while the panel polls the challenge still reaches the door (calls are queued)", async () => {
+  const proxy = fakeSmartLayerProxy();
+  const { base, close, hdr, store } = await startApp({ fetchImpl: proxy.fetchImpl });
+  try {
+    putWallet(store);
+    const poll = fetch(`${base}/api/garage/challenge`, { headers: hdr });
+    await new Promise((r) => setTimeout(r, 50));
+    const res = await fetch(`${base}/api/garage/open`, { method: "POST", headers: hdr, body: openBody("Oranges-7204ea0b") });
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.ok, true, body.message);
+    assert.equal((await (await poll).json()).challenge, "Oranges-7204ea0b");
+    assert.deepEqual(proxy.device.seen, ["getChallenge", "checkGarageSigP256"]);
+  } finally {
+    close();
+  }
+});
+
+test("open that collides with someone else's getChallenge is re-sent once", async () => {
+  const proxy = fakeSmartLayerProxy();
+  const { base, close, hdr, store } = await startApp({ fetchImpl: proxy.fetchImpl });
+  try {
+    putWallet(store);
+    // e.g. SmartLayerWallet or another tab, not going through solarstats
+    proxy.fetchImpl("https://x/api/0xb1a6929c36c0ad999806a96dfe718777e650f395/getChallenge");
+    await new Promise((r) => setTimeout(r, 20));
+    const res = await fetch(`${base}/api/garage/open`, { method: "POST", headers: hdr, body: openBody("Oranges-7204ea0b") });
+    const body = await res.json();
+    assert.equal(body.ok, true, body.message);
+    assert.deepEqual(proxy.device.seen, ["getChallenge", "checkGarageSigP256"]);
+  } finally {
+    close();
+  }
+});
+
+test("open answered with a challenge twice reports busy (JSON) with the current challenge", async () => {
+  const { base, close, hdr, store } = await startApp({
+    fetchImpl: async () => ({ ok: true, status: 201, text: async () => "Oranges-7204ea0b" }),
+  });
+  try {
+    putWallet(store);
+    const res = await fetch(`${base}/api/garage/open`, { method: "POST", headers: hdr, body: openBody("Oranges-7204ea0b") });
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.ok, false);
+    assert.equal(body.result, "busy");
+    assert.equal(body.challenge, "Oranges-7204ea0b");
+    assert.match(body.message, /busy/i);
+    // busy never reached the door, so pressing Open again sends again
+    const again = await (await fetch(`${base}/api/garage/open`, { method: "POST", headers: hdr, body: openBody("Oranges-7204ea0b") })).json();
+    assert.equal(again.result, "busy");
+    assert.notEqual(again.repeated, true);
+  } finally {
+    close();
+  }
+});
+
+test("a browser retry for the same challenge reuses the first attempt (one send to the door)", async () => {
+  const proxy = fakeSmartLayerProxy({ checkMs: 400 });
+  const { base, close, hdr, store } = await startApp({ fetchImpl: proxy.fetchImpl });
+  try {
+    putWallet(store);
+    const body = openBody("Oranges-7204ea0b");
+    const first = fetch(`${base}/api/garage/open`, { method: "POST", headers: hdr, body });
+    await new Promise((r) => setTimeout(r, 100));
+    const second = await (await fetch(`${base}/api/garage/open`, { method: "POST", headers: hdr, body })).json();
+    const firstBody = await (await first).json();
+    assert.equal(firstBody.ok, true);
+    assert.equal(second.ok, true);
+    assert.equal(second.repeated, true);
+    assert.deepEqual(proxy.device.seen, ["checkGarageSigP256"]);
+  } finally {
+    close();
+  }
+});
+
+test("every open failure path answers JSON", async () => {
+  const { base, close, hdr, store } = await startApp({
+    fetchImpl: async () => {
+      throw new TypeError("fetch failed");
+    },
+  });
+  try {
+    putWallet(store);
+    let res = await fetch(`${base}/api/garage/open`, { method: "POST", headers: hdr, body: openBody("Oranges-7204ea0b") });
+    assert.equal(res.status, 200);
+    assert.match((await res.json()).message, /No reply/);
+    for (const body of ["{}", JSON.stringify({ challenge: "Oranges-7204ea0b", response: { id: "other" } }), JSON.stringify({ challenge: "Oranges-7204ea0b", response: { id: "cred-1", response: {} } })]) {
+      res = await fetch(`${base}/api/garage/open`, { method: "POST", headers: hdr, body });
+      assert.ok(res.status >= 400 && res.status < 500, `status ${res.status}`);
+      assert.equal(typeof (await res.json()).error, "string");
+    }
+  } finally {
+    close();
+  }
+});

@@ -110,6 +110,7 @@ import {
 } from "./zbgw_diag.js";
 import { listHaFields, setFieldBinding } from "./ha_fields.js";
 import { createCameraStore, registerCameraRoutes } from "./camera.js";
+import { apiJsonErrors, hardenServer } from "./http-hardening.js";
 import {
   createBaseSepoliaChain,
   createGarageWalletStore,
@@ -1645,6 +1646,7 @@ app.get("/sw.js", (req, res) => {
 app.use(express.static(publicDir));
 
 const server = http.createServer(app);
+hardenServer(server);
 const wss = new WebSocketServer({ noServer: true });
 
 function broadcast(message, siteSlug = "home") {
@@ -1857,6 +1859,8 @@ app.get("/:slug", (req, res, next) => {
     return sendDashboard(res, site);
   });
 });
+
+app.use(apiJsonErrors);
 
 server.listen(PORT, () => {
   console.log(`solarstats listening on http://0.0.0.0:${PORT}`);
