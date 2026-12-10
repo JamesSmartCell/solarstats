@@ -878,9 +878,6 @@ body.theme-expanse .push-button {
   padding: 0;
 }
 
-.garage-access.bad {
-  color: var(--danger);
-}
 
 .garage-open {
   display: block;
@@ -964,4 +961,191 @@ body.theme-expanse .push-button {
 body.theme-lcars .garage-open,
 body.theme-lcars .garage-btn {
   border-radius: 15px;
+}
+
+/* Account Address row: key address + copy/QR icons | Door access status */
+.garage-account-row {
+  margin: 0.45rem 0;
+}
+
+.garage-account-cols {
+  display: grid;
+  grid-template-columns: auto auto;
+  justify-content: start;
+  align-items: center;
+  gap: 0.4rem 2.5rem;
+}
+
+.garage-account-col {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.garage-key-addr {
+  flex: 0 1 auto;
+  white-space: nowrap;
+}
+
+.garage-icon-btn {
+  position: relative;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.9rem;
+  height: 1.9rem;
+  padding: 0;
+  background: transparent;
+  color: var(--cyan);
+  border: 1px solid var(--line);
+  cursor: pointer;
+}
+
+.garage-icon-btn:hover,
+.garage-icon-btn:focus-visible {
+  border-color: var(--cyan);
+}
+
+.garage-icon-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.garage-ico {
+  width: 1.05rem;
+  height: 1.05rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.garage-ico-tick {
+  display: none;
+  stroke: var(--accent);
+}
+
+.garage-icon-btn.copied .garage-ico-copy {
+  display: none;
+}
+
+.garage-icon-btn.copied .garage-ico-tick {
+  display: block;
+}
+
+.garage-icon-btn.copied::after {
+  content: "Copied";
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 0.15rem 0.45rem;
+  background: var(--bg2);
+  color: var(--text);
+  border: 1px solid var(--line);
+  font-size: 0.72rem;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.garage-access-col {
+  display: flex;
+  align-items: baseline;
+  gap: 0.35rem;
+  white-space: nowrap;
+  font-size: 0.9rem;
+}
+
+.garage-access-label {
+  color: var(--muted);
+}
+
+.garage-access-state {
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.garage-access-col.is-active .garage-access-state {
+  color: var(--accent);
+}
+
+.garage-access-col.is-requires .garage-access-state {
+  color: var(--amber);
+}
+
+.garage-qr-modal[hidden] {
+  display: none;
+}
+
+.garage-qr-card {
+  position: relative;
+  max-width: 22rem;
+}
+
+.garage-qr-x {
+  position: absolute;
+  top: 0.35rem;
+  right: 0.5rem;
+  background: transparent;
+  border: none;
+  color: var(--muted);
+  font-size: 1.6rem;
+  line-height: 1;
+  padding: 0.1rem 0.35rem;
+  cursor: pointer;
+}
+
+.garage-qr-x:hover,
+.garage-qr-x:focus-visible {
+  color: var(--text);
+}
+
+.garage-qr-img {
+  display: flex;
+  justify-content: center;
+  margin: 0.8rem auto;
+}
+
+.garage-qr-img svg {
+  display: block;
+  width: min(260px, 70vw);
+  height: auto;
+  background: #fff;
+  padding: 0.4rem;
+  box-sizing: content-box;
+}
+
+.garage-qr-addr {
+  display: block;
+  font-family: var(--font-mono);
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 640px) {
+  .garage-account-cols {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.6rem;
+  }
+
+  /* Middle-truncate the displayed address; copy and QR still use the full value. */
+  .garage-key-addr[data-full^="0x"] {
+    font-size: 0;
+  }
+
+  .garage-key-addr[data-full^="0x"]::before,
+  .garage-key-addr[data-full^="0x"]::after {
+    font-size: 0.85rem;
+  }
+
+  .garage-key-addr[data-full^="0x"]::before {
+    content: attr(data-head);
+  }
+
+  .garage-key-addr[data-full^="0x"]::after {
+    content: "\2026" attr(data-tail);
+  }
 }

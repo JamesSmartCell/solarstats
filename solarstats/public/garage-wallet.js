@@ -24,9 +24,15 @@ const ui = {
   linkBtn: $("garageLinkBtn"),
   setupNote: $("garageSetupNote"),
   account: $("garageAccount"),
-  smartAddr: $("garageSmartAddr"),
   keyAddr: $("garageKeyAddr"),
   access: $("garageAccess"),
+  accessState: $("garageAccessState"),
+  copyBtn: $("garageCopyBtn"),
+  qrBtn: $("garageQrBtn"),
+  qrModal: $("garageQrModal"),
+  qrClose: $("garageQrClose"),
+  qrImg: $("garageQrImg"),
+  qrAddr: $("garageQrAddr"),
   challenge: $("garageChallenge"),
   refreshBtn: $("garageRefreshBtn"),
   unlinkBtn: $("garageUnlinkBtn"),
@@ -101,6 +107,15 @@ function paintButton() {
 function paintCopy(el, value) {
   el.textContent = value || "—";
   el.dataset.full = value || "";
+  el.title = value || "";
+  // Used by the mobile middle-truncation (CSS ::before/::after); copy/QR use data-full.
+  if (value && value.length > 18) {
+    el.dataset.head = value.slice(0, 10);
+    el.dataset.tail = value.slice(-8);
+  } else {
+    delete el.dataset.head;
+    delete el.dataset.tail;
+  }
 }
 
 function paint() {
@@ -113,11 +128,7 @@ function paint() {
   const w = info.wallet;
   ui.setup.hidden = Boolean(w);
   ui.account.hidden = !w;
-  if (w) {
-    paintCopy(ui.smartAddr, w.smartAccount || "");
-    if (!w.smartAccount) ui.smartAddr.textContent = "(could not read from Base Sepolia — try again later)";
-    paintCopy(ui.keyAddr, w.keyAddress);
-  }
+  if (w) paintCopy(ui.keyAddr, w.keyAddress);
   ui.challenge.textContent = state.challenge || "Fetching from the door…";
   paintButton();
 }
@@ -142,21 +153,28 @@ async function loadAccess() {
   if (!state.info?.wallet) return;
   const { res, data } = await api("/api/garage/access");
   if (!res.ok) return;
+  // Same access decision as before (admin key, or 1+ Garage Door NFTs); only the
+  // wording changed to ACTIVE / Requires NFT.
+  let text = "";
+  let kind = "";
   if (data.isAdminKey) {
     state.hasAccess = true;
-    ui.access.textContent = "Door access: admin key";
+    text = "ACTIVE";
+    kind = "active";
   } else if (data.nftBalance == null) {
     state.hasAccess = null; // unknown: let the door decide
-    ui.access.textContent = "Door access: couldn't check the Garage Door NFT just now";
+    text = "couldn't check the Garage Door NFT just now";
   } else {
     const n = Number(data.nftBalance);
     state.hasAccess = n > 0;
-    ui.access.textContent =
-      n > 0
-        ? `Door access: ${n} Garage Door key${n === 1 ? "" : "s"} (NFT)`
-        : "Door access: none yet — send a Garage Door NFT to the key address above";
+    text = n > 0 ? "ACTIVE" : "Requires NFT";
+    kind = n > 0 ? "active" : "requires";
   }
-  ui.access.classList.toggle("bad", state.hasAccess === false);
+  ui.accessState.textContent = text;
+  ui.accessState.title =
+    kind === "requires" ? "Send a Garage Door NFT to the account address" : "";
+  ui.access.classList.toggle("is-active", kind === "active");
+  ui.access.classList.toggle("is-requires", kind === "requires");
   paintButton();
 }
 
@@ -303,10 +321,16 @@ async function unlink() {
   await api("/api/garage/wallet", { method: "DELETE" });
   state.info.wallet = null;
   state.hasAccess = null;
-  ui.access.textContent = "";
+  setAccessText("");
   paint();
 }
 
+function setAccessText(text) {
+  if (ui.accessState) ui.accessState.textContent = text;
+  ui.access?.classList.remove("is-active", "is-requires");
+}
+
+let copyTimer = null;
 async function copy(el, btn) {
   const text = el.dataset.full;
   if (!text) return;
@@ -320,11 +344,52 @@ async function copy(el, btn) {
     document.execCommand("copy");
     ta.remove();
   }
-  const old = btn.textContent;
-  btn.textContent = "Copied";
-  setTimeout(() => {
-    btn.textContent = old;
+  btn.classList.add("copied");
+  btn.title = "Copied";
+  clearTimeout(copyTimer);
+  copyTimer = setTimeout(() => {
+    btn.classList.remove("copied");
+    btn.title = "Copy address";
   }, 1500);
+}
+
+// --- QR popup for the account (key) address -------------------------------------
+
+let qrLib = null;
+let qrReturnFocus = null;
+
+async function qrSvg(text) {
+  // Vendored qrcode 1.5.4 (MIT), bundled for the browser: no CDN at runtime.
+  qrLib ??= (await import("/vendor/qrcode.esm.js")).default;
+  return qrLib.toString(text, {
+    type: "svg",
+    margin: 2,
+    errorCorrectionLevel: "M",
+    color: { dark: "#000000", light: "#ffffff" },
+  });
+}
+
+async function openQr() {
+  const addr = ui.keyAddr?.dataset.full;
+  if (!addr || !ui.qrModal) return;
+  qrReturnFocus = document.activeElement;
+  // <wbr> after half the address: stays on one line when it fits, else breaks in the middle.
+  const half = Math.ceil(addr.length / 2);
+  ui.qrAddr.replaceChildren(addr.slice(0, half), document.createElement("wbr"), addr.slice(half));
+  try {
+    ui.qrImg.innerHTML = await qrSvg(addr);
+  } catch {
+    ui.qrImg.textContent = "Couldn't draw the QR code.";
+  }
+  ui.qrModal.hidden = false;
+  ui.qrClose.focus();
+}
+
+function closeQr() {
+  if (!ui.qrModal || ui.qrModal.hidden) return;
+  ui.qrModal.hidden = true;
+  if (qrReturnFocus && typeof qrReturnFocus.focus === "function") qrReturnFocus.focus();
+  qrReturnFocus = null;
 }
 
 if (ui.section) {
@@ -338,6 +403,14 @@ if (ui.section) {
   ui.unlinkBtn.addEventListener("click", unlink);
   document.querySelectorAll("[data-garage-copy]").forEach((btn) => {
     btn.addEventListener("click", () => copy($(btn.dataset.garageCopy), btn));
+  });
+  ui.qrBtn?.addEventListener("click", openQr);
+  ui.qrClose?.addEventListener("click", closeQr);
+  ui.qrModal?.addEventListener("click", (e) => {
+    if (e.target === ui.qrModal) closeQr(); // backdrop
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closeQr();
   });
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden && state.info && !state.busy) loadChallenge();

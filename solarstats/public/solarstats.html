@@ -215,17 +215,25 @@
             <p class="hint garage-note" id="garageSetupNote"></p>
           </div>
           <div id="garageAccount" hidden>
-            <div class="garage-row">
-              <span class="garage-label">Account (Base Sepolia)</span>
-              <code class="garage-addr" id="garageSmartAddr">—</code>
-              <button type="button" class="garage-copy" data-garage-copy="garageSmartAddr">Copy</button>
+            <div class="garage-account-row">
+              <span class="garage-label">Account Address</span>
+              <div class="garage-account-cols">
+                <div class="garage-account-col">
+                  <code class="garage-addr garage-key-addr" id="garageKeyAddr" title="">—</code>
+                  <button type="button" class="garage-icon-btn" id="garageCopyBtn" data-garage-copy="garageKeyAddr" aria-label="Copy account address" title="Copy address">
+                    <svg class="garage-ico garage-ico-copy" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="9" y="9" width="11" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                    <svg class="garage-ico garage-ico-tick" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20 6 9 17l-5-5"/></svg>
+                  </button>
+                  <button type="button" class="garage-icon-btn" id="garageQrBtn" aria-label="Show account address as QR code" title="Show QR code" aria-haspopup="dialog">
+                    <svg class="garage-ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM21 14v3M14 21h3M18 18h3v3"/></svg>
+                  </button>
+                </div>
+                <div class="garage-access-col" id="garageAccess" aria-live="polite">
+                  <span class="garage-access-label">Door access:</span>
+                  <span class="garage-access-state" id="garageAccessState"></span>
+                </div>
+              </div>
             </div>
-            <div class="garage-row">
-              <span class="garage-label">Key address (the door checks this)</span>
-              <code class="garage-addr" id="garageKeyAddr">—</code>
-              <button type="button" class="garage-copy" data-garage-copy="garageKeyAddr">Copy</button>
-            </div>
-            <p class="hint garage-access" id="garageAccess"></p>
             <div class="garage-row">
               <span class="garage-label">Door challenge</span>
               <code class="garage-addr" id="garageChallenge">—</code>
@@ -248,6 +256,16 @@
           <button type="button" class="garage-btn" id="garageModalClose">OK</button>
         </div>
       </div>
+
+      <div class="garage-modal garage-qr-modal" id="garageQrModal" role="dialog" aria-modal="true" aria-labelledby="garageQrTitle" hidden>
+        <div class="garage-modal-card garage-qr-card">
+          <button type="button" class="garage-qr-x" id="garageQrClose" aria-label="Close">&times;</button>
+          <h3 id="garageQrTitle">Account Address</h3>
+          <div class="garage-qr-img" id="garageQrImg"></div>
+          <code class="garage-qr-addr" id="garageQrAddr"></code>
+        </div>
+      </div>
+
 
       <p class="foot" id="footNote">Window: 24h · ingest interval 15s · smoothed series · trapezoid kWh</p>
 
